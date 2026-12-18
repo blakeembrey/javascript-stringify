@@ -727,6 +727,72 @@ describe("javascript-stringify", () => {
       );
     });
 
+    it.each([8, 100000])(
+      "should restore repeated Map values with maxValues %i",
+      (maxValues) => {
+        const child = {};
+        const map = new Map([
+          ["a", child],
+          ["b", child],
+        ]);
+
+        const result = evalValue(
+          stringify(map, null, null, { references: true, maxValues }),
+        );
+
+        expect(result.get("a")).toEqual(child);
+        expect(result.get("b")).toBe(result.get("a"));
+      },
+    );
+
+    it("should restore references to objects first encountered in a Set", () => {
+      const child = {};
+      const obj = { set: new Set([child]), child };
+
+      const result = evalValue(
+        stringify(obj, null, null, { references: true }),
+      );
+
+      expect(result.set.has(result.child)).toBe(true);
+    });
+
+    it("should preserve shared Map keys and Set members in order", () => {
+      const a = { id: 1 };
+      const b = { id: 2 };
+      const obj = {
+        a,
+        b,
+        map: new Map([
+          [a, "a"],
+          [b, "b"],
+        ]),
+        set: new Set([a, undefined, b]),
+      };
+
+      const result = evalValue(stringify(obj, null, 2, { references: true }));
+
+      expect(result.map.get(result.a)).toBe("a");
+      expect(result.map.get(result.b)).toBe("b");
+      expect([...result.set]).toEqual([a, undefined, b]);
+      expect(result.set.has(result.a)).toBe(true);
+      expect(result.set.has(result.b)).toBe(true);
+    });
+
+    it("should restore cycles and references out of nested collections", () => {
+      const child = {};
+      const set = new Set([child]);
+      const map = new Map([[child, set]]);
+      set.add(map);
+
+      const result = evalValue(
+        stringify({ map, set, child }, null, null, { references: true }),
+      );
+
+      expect(result.map.get(result.child)).toBe(result.set);
+      expect(result.set.has(result.child)).toBe(true);
+      expect(result.set.has(result.map)).toBe(true);
+    });
+
     it("should restore repeated values with indentation", function () {
       const obj: any = {};
       const child = {};

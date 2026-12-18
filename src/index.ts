@@ -14,6 +14,19 @@ export interface Options {
  */
 const ROOT_SENTINEL = Symbol("root");
 
+interface ReferencePath {
+  root?: Collection;
+  keys: PropertyKey[];
+}
+
+interface Collection {
+  type: "Map" | "Set";
+  path: ReferencePath;
+  depth: number;
+  entries?: string;
+  name?: string;
+}
+
 /**
  * Stringify any JavaScript value.
  */
@@ -26,8 +39,13 @@ export function stringify(
   const space = typeof indent === "string" ? indent : " ".repeat(indent || 0);
   const path: PropertyKey[] = [];
   const stack = new Set();
-  const tracking = new Map<any, PropertyKey[]>();
-  const unpack = new Map<PropertyKey[], PropertyKey[]>();
+  const tracking = new Map<any, ReferencePath>();
+  const unpack = new Map<ReferencePath, ReferencePath>();
+  let root: Collection | undefined;
+  const currentPath = (): ReferencePath => ({
+    root,
+    keys: path.slice(root?.depth ?? 1),
+  });
   let valueCount = 0;
 
   const {
@@ -41,10 +59,28 @@ export function stringify(
   const valueToString = replacerToString(replacer);
 
   // Every time you call `next(value)` execute this function.
-  const onNext: Next = (value, key) => {
+  const onNext: Next = (value, key, type) => {
     if (++valueCount > maxValues) return;
     if (skipUndefinedProperties && value === undefined) return;
     if (path.length > maxDepth) return;
+
+    // Reference paths inside a Map or Set index its temporary entries array.
+    if (references && type) {
+      const collection: Collection = {
+        type,
+        path: currentPath(),
+        depth: path.length,
+      };
+      root = collection;
+      const before = unpack.size;
+      const entries = valueToString(value, space, onNext, key);
+      root = collection.path.root;
+
+      // Delay insertion so placeholder keys and members cannot coalesce.
+      if (before === unpack.size) return entries;
+      collection.entries = entries;
+      return "";
+    }
 
     // An undefined key is treated as an out-of-band "value".
     if (key === undefined) return valueToString(value, space, onNext, key);
@@ -65,13 +101,13 @@ export function stringify(
         ) {
           // Track nodes to restore later.
           if (tracking.has(value)) {
-            unpack.set(path.slice(1), tracking.get(value)!);
+            unpack.set(currentPath(), tracking.get(value)!);
             // Use `undefined` as temporaray stand-in for referenced nodes
             return valueToString(undefined, space, onNext, key);
           }
 
           // Track encountered nodes.
-          tracking.set(value, path.slice(1));
+          tracking.set(value, currentPath());
         }
 
         return valueToString(value, space, onNext, key);
@@ -94,12 +130,33 @@ export function stringify(
     const eol = space ? "\n" : "";
     let wrapper = `var x${sp}=${sp}${result};${eol}`;
 
-    for (const [key, value] of unpack.entries()) {
-      const keyPath = stringifyPath(key, onNext);
-      const valuePath = stringifyPath(value, onNext);
+    let index = 0;
+    let assignments = "";
+    let populate = "";
 
-      wrapper += `x${keyPath}${sp}=${sp}x${valuePath};${eol}`;
+    // Restoring paths must still work when the input used up maxValues.
+    const pathKey: Next = (key) => valueToString(key, space, onNext, undefined);
+
+    // Declare only the entry arrays used by a reference, outermost first.
+    function access({ root, keys }: ReferencePath): string {
+      if (!root) return "x" + stringifyPath(keys, pathKey);
+      if (!root.name) {
+        const target = access(root.path);
+        const name = (root.name = `c${index++}`);
+        const values = root.entries ?? `Array.from(${target})`;
+        wrapper += `var ${name}${sp}=${sp}${values};${eol}`;
+        if (root.entries !== undefined) {
+          const insert = root.type === "Map" ? "set(v[0],v[1])" : "add(v)";
+          populate += `${name}.forEach(function(v){${target}.${insert};});${eol}`;
+        }
+      }
+      return root.name + stringifyPath(keys, pathKey);
     }
+
+    for (const [key, value] of unpack.entries()) {
+      assignments += `${access(key)}${sp}=${sp}${access(value)};${eol}`;
+    }
+    wrapper += assignments + populate;
 
     return `(function${sp}()${sp}{${eol}${wrapper}return x;${eol}}())`;
   }

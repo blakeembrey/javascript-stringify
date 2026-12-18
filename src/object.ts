@@ -87,10 +87,10 @@ const OBJECT_TYPES: Record<string, ToString> = {
     return `new Boolean(${bool})`;
   },
   "[object Set]": (set: Set<any>, space: string, next: Next) => {
-    return `new Set(${next(Array.from(set))})`;
+    return `new Set(${next(Array.from(set), undefined, "Set")})`;
   },
   "[object Map]": (map: Map<any, any>, space: string, next: Next) => {
-    return `new Map(${next(Array.from(map))})`;
+    return `new Map(${next(Array.from(map), undefined, "Map")})`;
   },
   "[object RegExp]": String,
   "[object global]": globalToString,

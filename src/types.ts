@@ -1,7 +1,11 @@
 /**
  * Call `next()` every time you want to stringify a new value.
  */
-export type Next = (value: any, key?: PropertyKey) => string | undefined;
+export type Next = (
+  value: any,
+  key?: PropertyKey,
+  collection?: "Map" | "Set",
+) => string | undefined;
 
 /**
  * Stringify a value.
